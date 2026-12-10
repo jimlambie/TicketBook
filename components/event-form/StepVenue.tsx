@@ -15,6 +15,7 @@ import { C, F } from '@/constants/design'
 import { useVenueSearch } from '@/hooks/useVenueSearch'
 import { useSetlistFmVenueSearch } from '@/hooks/useSetlistFmVenueSearch'
 import type { Venue } from '@/lib/database.types'
+import { parseVenueQuery } from '@/lib/venueQuery'
 import type { SetlistFmResult } from '@/hooks/useSetlistFm'
 import type { EventType } from '@/lib/database.types'
 
@@ -50,14 +51,19 @@ export default function StepVenue({
 
   const isConcert = type === 'concert' || type === 'festival'
 
-  const { data: dbResults = [], isFetching: dbFetching } = useVenueSearch(
-    !isConcert ? debouncedQuery : ''
-  )
+  // Venues already in TicketBook are searched for every event type, so a venue
+  // logged before can always be picked again, even if setlist.fm lacks it.
+  const { data: dbResults = [], isFetching: dbFetching } = useVenueSearch(debouncedQuery)
   const { data: fmVenueResults = [], isFetching: fmVenueFetching } = useSetlistFmVenueSearch(
     isConcert ? debouncedQuery : ''
   )
 
-  const isFetching = isConcert ? fmVenueFetching : dbFetching
+  const isFetching = dbFetching || (isConcert && fmVenueFetching)
+
+  const venueKey = (name: string, city: string | null) =>
+    `${name.trim().toLowerCase()}|${(city ?? '').trim().toLowerCase()}`
+  const dbKeys = new Set(dbResults.map(v => venueKey(v.name, v.city)))
+  const fmOnlyResults = fmVenueResults.filter(v => !dbKeys.has(venueKey(v.name, v.city)))
 
   const isValid = venueName.trim().length > 0 || venueId !== null
 
@@ -96,7 +102,12 @@ export default function StepVenue({
   }
 
   function handleUseAsNew() {
-    onTypeVenueName(query.trim())
+    const { name, city } = parseVenueQuery(query)
+    if (city) {
+      onSelectVenue({ id: null, name, city, countryCode: '' })
+    } else {
+      onTypeVenueName(name)
+    }
     setQuery('')
     setDebouncedQuery('')
   }
@@ -108,7 +119,9 @@ export default function StepVenue({
   }
 
   const showResults = debouncedQuery.trim().length >= 2 && !venueId
-  const showUseAsNew = !isConcert && debouncedQuery.trim().length >= 2 && !venueId
+  const showUseAsNew = debouncedQuery.trim().length >= 2 && !venueId
+  const newVenue = parseVenueQuery(query)
+  const newVenueLabel = newVenue.city ? `${newVenue.name}" in "${newVenue.city}` : newVenue.name
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -153,7 +166,7 @@ export default function StepVenue({
                 style={s.searchInput}
                 value={query}
                 onChangeText={setQuery}
-                placeholder="search venues…"
+                placeholder="venue, city"
                 placeholderTextColor={C.muted}
                 autoCapitalize="words"
                 returnKeyType="search"
@@ -163,45 +176,43 @@ export default function StepVenue({
 
             {showResults && (
               <View style={s.resultsList}>
-                {isConcert
-                  ? fmVenueResults.map(venue => (
-                    <TouchableOpacity
-                      key={venue.id}
-                      style={s.resultRow}
-                      onPress={() => handleSelectFmVenueResult(venue.name, venue.city, venue.countryCode)}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="location-outline" size={14} color={C.muted} />
-                      <View style={s.resultText}>
-                        <Text style={s.resultName}>{venue.name}</Text>
-                        {venue.city ? (
-                          <Text style={s.resultCity}>{venue.city}{venue.countryCode ? `, ${venue.countryCode}` : ''}</Text>
-                        ) : null}
-                      </View>
-                    </TouchableOpacity>
-                  ))
-                  : dbResults.map(venue => (
-                    <TouchableOpacity
-                      key={venue.id}
-                      style={s.resultRow}
-                      onPress={() => handleSelectDbResult(venue)}
-                      activeOpacity={0.7}
-                    >
-                      <Ionicons name="location-outline" size={14} color={C.muted} />
-                      <View style={s.resultText}>
-                        <Text style={s.resultName}>{venue.name}</Text>
-                        {venue.city ? (
-                          <Text style={s.resultCity}>{venue.city}{venue.country_code ? `, ${venue.country_code}` : ''}</Text>
-                        ) : null}
-                      </View>
-                    </TouchableOpacity>
-                  ))
-                }
+                {dbResults.map(venue => (
+                  <TouchableOpacity
+                    key={venue.id}
+                    style={s.resultRow}
+                    onPress={() => handleSelectDbResult(venue)}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="location-outline" size={14} color={C.muted} />
+                    <View style={s.resultText}>
+                      <Text style={s.resultName}>{venue.name}</Text>
+                      {venue.city ? (
+                        <Text style={s.resultCity}>{venue.city}{venue.country_code ? `, ${venue.country_code}` : ''}</Text>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                ))}
+                {fmOnlyResults.map(venue => (
+                  <TouchableOpacity
+                    key={venue.id}
+                    style={s.resultRow}
+                    onPress={() => handleSelectFmVenueResult(venue.name, venue.city, venue.countryCode)}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="location-outline" size={14} color={C.muted} />
+                    <View style={s.resultText}>
+                      <Text style={s.resultName}>{venue.name}</Text>
+                      {venue.city ? (
+                        <Text style={s.resultCity}>{venue.city}{venue.countryCode ? `, ${venue.countryCode}` : ''}</Text>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                ))}
 
                 {showUseAsNew && (
                   <TouchableOpacity style={s.useAsNewRow} onPress={handleUseAsNew} activeOpacity={0.7}>
                     <Ionicons name="add-circle-outline" size={14} color={C.accent} />
-                    <Text style={s.useAsNewText}>use &quot;{query.trim()}&quot; as new venue</Text>
+                    <Text style={s.useAsNewText}>use &quot;{newVenueLabel}&quot; as new venue</Text>
                   </TouchableOpacity>
                 )}
               </View>
